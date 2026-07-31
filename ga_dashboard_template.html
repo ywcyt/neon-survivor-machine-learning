@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Survivor · 遗传算法进化监控</title>
+<style>
+  :root {
+    --bg: #070b16; --panel: #0d1428; --line: #1c2a4a;
+    --txt: #cfe4ff; --dim: #6480a8;
+    --cyan: #3df2ff; --pink: #ff2ea6; --gold: #ffd54d; --green: #66ffa3;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--txt);
+    font-family: "Rajdhani", "Segoe UI", "Microsoft YaHei", sans-serif;
+    padding: 24px;
+  }
+  h1 { font-size: 22px; letter-spacing: 3px; color: var(--cyan); font-weight: 700; }
+  h2 { font-size: 15px; letter-spacing: 2px; color: var(--dim); margin: 22px 0 10px; }
+  .sub { color: var(--dim); font-size: 13px; margin-top: 4px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 18px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .card .k { font-size: 12px; color: var(--dim); letter-spacing: 1px; }
+  .card .v { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .card .v.gold { color: var(--gold); }
+  .card .v.green { color: var(--green); }
+  .card .v.pink { color: var(--pink); }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px; margin-top: 14px; position: relative;
+  }
+  canvas { width: 100%; height: 320px; display: block; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--dim); margin-top: 8px; }
+  .legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--line); }
+  th { color: var(--dim); font-weight: 600; letter-spacing: 1px; }
+  td:first-child, th:first-child { text-align: left; }
+  tr:hover td { background: rgba(61, 242, 255, 0.05); }
+  .tooltip {
+    position: absolute; pointer-events: none; display: none;
+    background: rgba(7, 11, 22, 0.94); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 12px; font-size: 12px; line-height: 1.6;
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+  }
+  .note { color: var(--dim); font-size: 12px; margin-top: 16px; line-height: 1.7; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 20px; font-size: 11px; border: 1px solid var(--line); color: var(--dim); margin-left: 8px; }
+</style>
+</head>
+<body>
+
+<h1>NEON SURVIVOR · 遗传算法进化监控</h1>
+<div class="sub" id="meta-line">loading...</div>
+
+<div class="cards" id="cards"></div>
+
+<div class="panel">
+  <h2 style="margin:0 0 6px">适应度进化曲线（每代 best / mean / median）</h2>
+  <canvas id="cv-curve"></canvas>
+  <div class="legend">
+    <span><i style="background:var(--gold)"></i>best</span>
+    <span><i style="background:var(--cyan)"></i>mean</span>
+    <span><i style="background:var(--green)"></i>median</span>
+    <span><i style="background:var(--pink)"></i>冠军验证（固定种子）</span>
+  </div>
+  <div class="tooltip" id="tt"></div>
+</div>
+
+<div class="panel">
+  <h2 style="margin:0 0 6px">种群散点（每代每个个体的适应度）</h2>
+  <canvas id="cv-pop"></canvas>
+</div>
+
+<div style="display:grid; grid-template-columns: 1fr 1fr; gap:14px">
+  <div class="panel">
+    <h2 style="margin:0 0 6px">末代适应度分布</h2>
+    <canvas id="cv-hist" style="height:260px"></canvas>
+  </div>
+  <div class="panel">
+    <h2 style="margin:0 0 6px">最终评估：冠军 vs 随机基线</h2>
+    <canvas id="cv-eval" style="height:260px"></canvas>
+  </div>
+</div>
+
+<div class="panel">
+  <h2 style="margin:0 0 6px">名人堂（历史 TOP 10）</h2>
+  <table>
+    <thead><tr><th>#</th><th>代数</th><th>个体</th><th>得分</th><th>存活(s)</th><th>波次</th><th>击杀</th><th>等级</th></tr></thead>
+    <tbody id="hall-body"></tbody>
+  </table>
+</div>
+
+<div class="note">
+  说明：<b>best/mean/median</b> 来自每代各自的评估种子（个体间同代可比，代间略有差异）；
+  <b>冠军验证</b> 是每一代的冠军个体在 3 个固定种子上重测，用于观察跨代的“真实进步”。
+  适应度 = 当局得分；变异强度 sigma 随代数衰减。
+</div>
+
+<script>
+const GA_DATA = /*__GA_DATA__*/;
+
+const $ = (id) => document.getElementById(id);
+const FMT = (n) => Math.round(+n).toLocaleString();
+
+function hex(c) { return c.replace('#', ''); }
+function setupCanvas(cv, h) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth || cv.parentElement.clientWidth || 700;
+  cv.width = w * dpr;
+  cv.height = (h || 320) * dpr;
+  cv.style.height = (h || 320) + 'px';
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w: w, h: h || 320 };
+}
+
+function drawAxes(ctx, w, h, pad, yMax, yMin, xLabels) {
+  ctx.strokeStyle = '#1c2a4a';
+  ctx.fillStyle = '#6480a8';
+  ctx.font = '11px Rajdhani, Segoe UI, sans-serif';
+  ctx.lineWidth = 1;
+  const steps = 5;
+  for (let i = 0; i <= steps; i++) {
+    const y = pad + (h - 2 * pad) * (1 - i / steps);
+    ctx.beginPath();
+    ctx.moveTo(pad, y);
+    ctx.lineTo(w - 8, y);
+    ctx.stroke();
+    const v = yMin + (yMax - yMin) * (i / steps);
+    ctx.fillText(v >= 1000 ? (v / 1000).toFixed(1) + 'k' : Math.round(v), 4, y + 4);
+  }
+  const nx = Math.min(12, xLabels.length);
+  for (let i = 0; i < nx; i++) {
+    const gi = Math.round((xLabels.length - 1) * i / (nx - 1));
+    const x = pad + (w - pad - 8) * (gi / Math.max(1, xLabels.length - 1));
+    ctx.fillText('g' + xLabels[gi], x - 10, h - 4);
+  }
+}
+
+function lineChart(cv, series, xLabels, yMax, yMin, colors, tooltipEl) {
+  const { ctx, w, h } = setupCanvas(cv, 320);
+  const pad = 44;
+  drawAxes(ctx, w, h, pad, yMax, yMin, xLabels);
+  const X = (gi) => pad + (w - pad - 8) * (gi / Math.max(1, xLabels.length - 1));
+  const Y = (v) => pad + (h - 2 * pad) * (1 - (v - yMin) / (yMax - yMin));
+
+  series.forEach((s, si) => {
+    ctx.globalAlpha = 0.28;
+    ctx.strokeStyle = colors[si];
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    s.forEach((v, i) => {
+      const x = X(i), y = Y(v);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // 滑动平均（窗口5）加粗叠加，看清趋势
+    const sm = s.map((_, i) => {
+      const lo = Math.max(0, i - 2), hi = Math.min(s.length - 1, i + 2);
+      let acc = 0;
+      for (let k = lo; k <= hi; k++) acc += s[k];
+      return acc / (hi - lo + 1);
+    });
+    ctx.strokeStyle = colors[si];
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    sm.forEach((v, i) => {
+      const x = X(i), y = Y(v);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+
+  if (tooltipEl) {
+    cv.addEventListener('mousemove', (e) => {
+      const r = cv.getBoundingClientRect();
+      const mx = e.clientX - r.left;
+      const gi = Math.round((mx - pad) / Math.max(1, (w - pad - 8) / Math.max(1, xLabels.length - 1)));
+      if (gi < 0 || gi >= xLabels.length) { tooltipEl.style.display = 'none'; return; }
+      tooltipEl.style.display = 'block';
+      tooltipEl.style.left = (mx + 14) + 'px';
+      tooltipEl.style.top = (e.clientY - r.top) + 'px';
+      tooltipEl.innerHTML =
+        '<b>第 ' + xLabels[gi] + ' 代</b><br>' +
+        series.map((s, si) =>
+          '<span style="color:' + colors[si] + '">' + ['best', 'mean', 'median', '冠军验证'][si] + ': ' + FMT(s[gi]) + '</span>'
+        ).join('<br>');
+    });
+    cv.addEventListener('mouseleave', () => { tooltipEl.style.display = 'none'; });
+  }
+}
+
+function scatterChart(cv, inds, xLabels, yMax, yMin) {
+  const { ctx, w, h } = setupCanvas(cv, 320);
+  const pad = 44;
+  drawAxes(ctx, w, h, pad, yMax, yMin, xLabels);
+  const X = (gi) => pad + (w - pad - 8) * ((gi - 1) / Math.max(1, xLabels.length - 1));
+  const Y = (v) => pad + (h - 2 * pad) * (1 - (v - yMin) / (yMax - yMin));
+  ctx.fillStyle = 'rgba(61,242,255,0.45)';
+  const r = Math.max(2, Math.min(4, 140 / Math.sqrt(inds.length)));
+  inds.forEach(row => {
+    const [gen, id, score] = row;
+    ctx.beginPath();
+    ctx.arc(X(gen) + (id % 5 - 2) * 1.2, Y(score), r, 0, 6.2832);
+    ctx.fill();
+  });
+}
+
+function histChart(cv, scores) {
+  const { ctx, w, h } = setupCanvas(cv, 260);
+  const pad = 40;
+  const mn = Math.min(...scores), mx = Math.max(...scores);
+  const bins = Math.min(12, Math.max(5, Math.ceil(Math.sqrt(scores.length))));
+  const bw = (mx - mn) / bins || 1;
+  const counts = new Array(bins).fill(0);
+  scores.forEach(s => counts[Math.min(bins - 1, Math.floor((s - mn) / bw))]++);
+  const cmax = Math.max(...counts);
+  const bwpx = (w - pad - 8) / bins;
+  ctx.fillStyle = 'rgba(255,211,77,0.75)';
+  ctx.strokeStyle = '#1c2a4a';
+  ctx.fillStyle = '#6480a8';
+  ctx.font = '11px Rajdhani, Segoe UI, sans-serif';
+  for (let i = 0; i < bins; i++) {
+    const hh = (h - 2 * pad) * (counts[i] / cmax);
+    ctx.fillStyle = 'rgba(255,211,77,0.7)';
+    ctx.fillRect(pad + i * bwpx + 2, h - pad - hh, bwpx - 4, hh);
+    ctx.fillStyle = '#6480a8';
+    ctx.fillText(Math.round(mn + i * bw), pad + i * bwpx, h - 24);
+  }
+  ctx.fillText('个体数', 4, pad - 8);
+  for (let i = 0; i <= cmax; i++) {
+    const y = h - pad - (h - 2 * pad) * (i / cmax);
+    ctx.fillText(i, 4, y + 4);
+  }
+}
+
+function barChart(cv, labels, vals, colors) {
+  const { ctx, w, h } = setupCanvas(cv, 260);
+  const pad = 40;
+  const mx = Math.max(...vals) * 1.15;
+  const bw = (w - pad - 8) / labels.length * 0.55;
+  ctx.font = '11px Rajdhani, Segoe UI, sans-serif';
+  labels.forEach((lb, i) => {
+    const x = pad + (w - pad - 8) * (i + 0.5) / labels.length;
+    const hh = (h - 2 * pad) * (vals[i] / mx);
+    ctx.fillStyle = colors[i];
+    ctx.fillRect(x - bw / 2, h - pad - hh, bw, hh);
+    ctx.fillStyle = '#e6f4ff';
+    ctx.textAlign = 'center';
+    ctx.fillText(lb, x, h - 22);
+    ctx.fillText(FMT(vals[i]), x, h - pad - hh - 6);
+    ctx.textAlign = 'left';
+  });
+  ctx.fillStyle = '#6480a8';
+  ctx.fillText('得分', 4, pad - 8);
+}
+
+function render() {
+  const m = GA_DATA.meta;
+  const gens = GA_DATA.generations;
+  const xLabels = gens.map(g => g.gen);
+  const yMax = Math.max(...gens.map(g => Math.max(g.best, g.champVal))) * 1.08;
+  const yMin = Math.min(0, ...gens.map(g => Math.min(g.worst, g.mean))) * 0.9;
+
+  $('meta-line').innerHTML =
+    '遗传算法 · ' + m.generations + ' 代 × ' + m.population + ' 个体' +
+    ' · 每个体 ' + m.gamesPerIndividual + ' 局 · 种子 ' + m.seed +
+    ' · 训练 ' + m.trainSeconds + 's' +
+    '<span class="pill">σ0=' + m.sigma0 + ' → min=' + m.sigmaMin + '</span>' +
+    '<span class="pill">交叉率=' + m.crossProb + '</span>';
+
+  const c = m.champion;
+  $('cards').innerHTML =
+    '<div class="card"><div class="k">最佳个体（冠军）</div><div class="v gold">' + FMT(c.score) + '</div><div class="sub">第 ' + c.gen + ' 代 · 存活 ' + c.time + 's</div></div>' +
+    '<div class="card"><div class="k">末代 best</div><div class="v green">' + FMT(gens[gens.length - 1].best) + '</div></div>' +
+    '<div class="card"><div class="k">末代 mean</div><div class="v">' + FMT(gens[gens.length - 1].mean) + '</div></div>' +
+    '<div class="card"><div class="k">末代 median</div><div class="v">' + FMT(gens[gens.length - 1].median) + '</div></div>' +
+    '<div class="card"><div class="k">冠军 vs 随机基线</div><div class="v pink">' +
+      (m.eval.champion.score / Math.max(1, m.eval.random.score) * 100 - 100).toFixed(0) + '%</div>' +
+      '<div class="sub">' + FMT(m.eval.champion.score) + ' vs ' + FMT(m.eval.random.score) + '</div></div>';
+
+  lineChart($('cv-curve'),
+    [gens.map(g => g.best), gens.map(g => g.mean), gens.map(g => g.median), gens.map(g => g.champVal)],
+    xLabels, yMax, yMin, ['#ffd54d', '#3df2ff', '#66ffa3', '#ff2ea6'], $('tt'));
+
+  scatterChart($('cv-pop'), GA_DATA.individuals, xLabels, yMax, yMin);
+
+  const lastGen = Math.max(...GA_DATA.individuals.map(r => r[0]));
+  histChart($('cv-hist'), GA_DATA.individuals.filter(r => r[0] === lastGen).map(r => r[2]));
+
+  barChart($('cv-eval'), ['random', 'champion'],
+    [m.eval.random.score, m.eval.champion.score], ['#94a3b8', '#ffd54d']);
+
+  $('hall-body').innerHTML = GA_DATA.hall.map((h, i) =>
+    '<tr><td>' + (i + 1) + '</td><td>' + h.gen + '</td><td>#' + h.id + '</td>' +
+    '<td>' + FMT(h.score) + '</td><td>' + h.time + '</td><td>' + h.wave + '</td>' +
+    '<td>' + h.kills + '</td><td>' + h.level + '</td></tr>'
+  ).join('');
+}
+
+render();
+</script>
+</body>
+</html>

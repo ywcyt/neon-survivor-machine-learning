@@ -1,0 +1,11 @@
+{"t":"meta","algo":"ga","args":["6","4","1","7"],"startTs":1785496127411,"world":[1280,720],"snapshots":false,"snapEvery":6,"snapMax":60}
+{"t":"episode","gen":1,"id":0,"game":1,"score":386,"time":50.65,"wave":2,"kills":28,"level":2}
+{"t":"episode","gen":1,"id":1,"game":1,"score":787,"time":69.73,"wave":3,"kills":49,"level":2}
+{"t":"episode","gen":1,"id":2,"game":1,"score":556,"time":56.23,"wave":2,"kills":35,"level":1}
+{"t":"episode","gen":1,"id":3,"game":1,"score":786,"time":72.45,"wave":3,"kills":48,"level":1}
+{"t":"champion","gen":1,"val":885,"time":78.4,"wave":3,"kills":66,"level":3}
+{"t":"generation","gen":1,"best":787,"mean":628.8,"median":671,"worst":386,"std":168.8,"bestId":1,"bestTime":69.7,"sigma":0.25,"champVal":885,"champGen":1,"champValTime":78.4}
+{"t":"episode","gen":2,"id":0,"game":1,"score":606,"time":66.45,"wave":3,"kills":43,"level":2}
+{"t":"episode","gen":2,"id":1,"game":1,"score":897,"time":66.9,"wave":3,"kills":48,"level":1}
+{"t":"episode","gen":2,"id":2,"game":1,"score":315,"time":53.7,"wave":2,"kills":27,"level":1}
+{"t":"episode","gen":2,"id":3,"game":1,"score":1139,"time":74.85,"wave":3,"kills":57,"level":2}

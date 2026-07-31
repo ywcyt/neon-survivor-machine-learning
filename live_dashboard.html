@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Survivor · 实时训练监控</title>
+<style>
+  :root {
+    --bg: #070b16; --panel: #0d1428; --line: #1c2a4a;
+    --txt: #cfe4ff; --dim: #6480a8;
+    --cyan: #3df2ff; --pink: #ff2ea6; --gold: #ffd54d; --green: #66ffa3;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--txt);
+    font-family: "Rajdhani", "Segoe UI", "Microsoft YaHei", sans-serif;
+    padding: 20px 24px 40px;
+  }
+  h1 { font-size: 20px; letter-spacing: 3px; color: var(--cyan); font-weight: 700; display: inline-block; }
+  .sub { color: var(--dim); font-size: 13px; margin-top: 4px; }
+  .toolbar { display: flex; align-items: center; gap: 14px; margin-top: 12px; flex-wrap: wrap; }
+  select {
+    background: var(--panel); color: var(--txt); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 8px; font-size: 13px; min-width: 240px;
+  }
+  label { color: var(--dim); font-size: 12px; display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .dot { font-size: 12px; letter-spacing: 1px; }
+  .dot.ok { color: var(--green); } .dot.bad { color: var(--pink); } .dot.idle { color: var(--gold); }
+  .badge {
+    background: rgba(255, 211, 77, 0.12); color: var(--gold);
+    border: 1px solid var(--gold); border-radius: 20px; padding: 2px 12px;
+    font-size: 12px; letter-spacing: 2px; font-weight: 700;
+  }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card .k { font-size: 11px; color: var(--dim); letter-spacing: 1px; }
+  .card .v { font-size: 22px; font-weight: 700; margin-top: 4px; }
+  .card .v.gold { color: var(--gold); } .card .v.green { color: var(--green); }
+  .card .v.pink { color: var(--pink); } .card .v.cyan { color: var(--cyan); }
+  .card .d { font-size: 11px; color: var(--dim); margin-top: 2px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; position: relative; }
+  .panel h2 { font-size: 13px; letter-spacing: 2px; color: var(--dim); margin-bottom: 8px; font-weight: 600; }
+  canvas { width: 100%; display: block; }
+  #cv-curve { height: 300px; } #cv-scatter { height: 220px; }
+  #cv-game { height: 360px; background: #05070f; border: 1px solid var(--line); border-radius: 8px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 11px; color: var(--dim); margin-top: 8px; }
+  .legend i { display: inline-block; width: 16px; height: 3px; vertical-align: middle; margin-right: 5px; }
+  #game-hud { font-size: 12px; color: var(--dim); margin-top: 6px; line-height: 1.6; min-height: 18px; }
+  #game-hud b { color: var(--txt); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--line); }
+  th { color: var(--dim); font-weight: 600; letter-spacing: 1px; }
+  td:first-child, th:first-child { text-align: left; }
+  tr:hover td { background: rgba(61, 242, 255, 0.05); }
+  .tbody-scroll { max-height: 220px; overflow-y: auto; }
+  #log {
+    font-family: Consolas, monospace; font-size: 12px; line-height: 1.7;
+    max-height: 200px; overflow-y: auto; margin-top: 4px;
+  }
+  #log div { border-bottom: 1px solid rgba(28, 42, 74, 0.4); padding: 1px 4px; white-space: nowrap; }
+  .lg-champ { color: var(--pink); } .lg-restart { color: var(--gold); }
+  .lg-gen { color: var(--cyan); } .lg-done { color: var(--green); } .lg-dim { color: var(--dim); }
+  .tooltip {
+    position: absolute; pointer-events: none; display: none; z-index: 9;
+    background: rgba(7, 11, 22, 0.95); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 12px; font-size: 12px; line-height: 1.7;
+  }
+  /* ---- 训练控制 + 模型库 ---- */
+  .panel-ctl { margin-top: 16px; }
+  .frm { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-end; margin-top: 8px; }
+  .frm label { flex-direction: column; align-items: flex-start; gap: 3px; font-size: 11px; }
+  .frm label.chk { flex-direction: row; align-items: center; gap: 6px; font-size: 12px; color: var(--txt); padding-bottom: 8px; }
+  .frm input[type=number] { background: var(--bg); color: var(--txt); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-size: 13px; width: 90px; }
+  .frm input[type=checkbox] { accent-color: var(--cyan); }
+  .btn {
+    background: var(--panel); color: var(--cyan); border: 1px solid var(--line);
+    border-radius: 6px; padding: 7px 16px; font-size: 13px; cursor: pointer;
+    letter-spacing: 1px; font-weight: 700; font-family: inherit;
+  }
+  .btn:hover { border-color: var(--cyan); }
+  .btn.primary { background: rgba(61, 242, 255, 0.12); border-color: var(--cyan); }
+  .btn.danger { color: var(--pink); border-color: var(--pink); background: rgba(255, 46, 166, 0.08); }
+  .btn.danger:hover { border-color: var(--pink); }
+  .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .btn.small { padding: 3px 10px; font-size: 12px; font-weight: 600; }
+  details summary { cursor: pointer; color: var(--dim); font-size: 12px; letter-spacing: 1px; margin-top: 4px; user-select: none; }
+  details[open] summary { color: var(--cyan); }
+  .train-status { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 12px; font-size: 13px; }
+  #train-info { color: var(--dim); font-size: 12px; font-family: Consolas, monospace; }
+  #train-err { color: var(--pink); font-size: 12px; margin-top: 8px; white-space: pre-wrap; max-width: 760px; line-height: 1.6; }
+  .tag-builtin { color: var(--dim); font-size: 11px; }
+  .model-actions { display: flex; gap: 6px; justify-content: flex-end; }
+</style>
+</head>
+<body>
+
+<h1>NEON SURVIVOR · 实时训练监控</h1>
+<div class="toolbar">
+  <select id="run-select"><option value="">跟随最新运行…</option></select>
+  <label><input type="checkbox" id="auto-follow" checked> 跟随最新</label>
+  <span class="dot idle" id="status">● 连接中…</span>
+  <span class="badge" id="restart-badge" hidden>RESTART</span>
+</div>
+<div class="sub" id="meta-line">等待训练启动…</div>
+
+<div class="panel panel-ctl">
+  <h2>训练控制 · 遗传算法</h2>
+  <div class="frm">
+    <label>代数<input type="number" id="p-gen" value="30" min="1" max="1000"></label>
+    <label>种群大小<input type="number" id="p-pop" value="16" min="2" max="100"></label>
+    <label>每体局数<input type="number" id="p-games" value="3" min="1" max="10"></label>
+    <label>随机种子<input type="number" id="p-seed" value="20260731"></label>
+    <label class="chk"><input type="checkbox" id="p-snap" checked> 录制快照（迷你视窗）</label>
+    <button class="btn primary" id="btn-train">▶ 开始训练</button>
+    <button class="btn danger" id="btn-stop" disabled>■ 停止训练</button>
+    <details>
+      <summary>高级参数</summary>
+      <div class="frm" style="margin-top:6px">
+        <label>变异强度 σ₀<input type="number" id="p-sigma" value="0.25" min="0.01" max="2" step="0.01"></label>
+        <label>交叉概率<input type="number" id="p-cross" value="0.7" min="0" max="1" step="0.05"></label>
+        <label>停滞重启代数<input type="number" id="p-stag" value="8" min="2" max="50"></label>
+      </div>
+    </details>
+  </div>
+  <div class="train-status">
+    <span class="dot idle" id="train-dot">● 空闲</span>
+    <span id="train-info"></span>
+    <button class="btn small" id="btn-save-champ" disabled>💾 保存当前冠军…</button>
+  </div>
+  <div id="train-err"></div>
+</div>
+
+<div class="panel panel-ctl">
+  <h2>模型库 · 实战</h2>
+  <div class="tbody-scroll" style="max-height:260px"><table>
+    <thead><tr><th>名称</th><th>算法</th><th>最佳得分</th><th>最佳时间</th><th>世代/局</th><th>保存</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody id="model-body"></tbody>
+  </table></div>
+  <div class="sub" style="margin-top:8px">
+    「▶ 实战」在新标签页打开游戏并用该模型出战；「设为默认」写入游戏内嵌权重，之后双击本地
+    <code>neon-survivor/index.html?ga=1</code>（或 ?rl=1 / ?dqn=1）即用默认模型。
+  </div>
+</div>
+
+<div class="cards" id="cards">
+  <div class="card"><div class="k">—</div><div class="v">—</div></div>
+</div>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>进化曲线</h2>
+    <canvas id="cv-curve"></canvas>
+    <div class="legend" id="curve-legend"></div>
+    <div class="tooltip" id="tt"></div>
+  </div>
+  <div class="panel">
+    <h2>迷你视窗 · AI 实时战况</h2>
+    <canvas id="cv-game"></canvas>
+    <div id="game-hud">等待训练…</div>
+  </div>
+</div>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>种群散点（当前代）</h2>
+    <canvas id="cv-scatter"></canvas>
+  </div>
+  <div class="panel">
+    <h2>最近对局</h2>
+    <div class="tbody-scroll"><table>
+      <thead><tr><th>类型</th><th>代/局</th><th>个体</th><th>得分</th><th>时间(s)</th><th>波次</th><th>击杀</th><th>等级</th></tr></thead>
+      <tbody id="ep-body"></tbody>
+    </table></div>
+  </div>
+</div>
+
+<div class="panel" style="margin-top:14px">
+  <h2>事件日志</h2>
+  <div id="log"></div>
+</div>
+
+<script>
+'use strict';
+/* ================= 状态 ================= */
+const S = {
+  meta: null, algo: 'ga',
+  gens: [],            // GA 每代聚合
+  episodes: [],        // 训练局（GA: gen/id/…；DQN: ep/…）
+  evals: [],
+  restarts: [],
+  champPts: [],        // GA 冠军事件（含 gen/val）
+  lastEventTs: 0,
+  curRun: null, autoFollow: true,
+  snapCtx: null, snapFrames: [], snapNote: '',
+  seenIds: new Set(),
+};
+
+const COLORS = {
+  ga:  { best: '#ffd54d', mean: '#3df2ff', median: '#66ffa3', champ: '#ff2ea6' },
+  dqn: { score: '#3df2ff', smooth: '#66ffa3', eps: '#ffd54d', reward: '#ff2ea6' },
+};
+// 敌人类型配色（与 entities.js ENEMY_TYPES 一致）
+const ENEMY_COLORS = ['#ff3b5c', '#ff9f1c', '#3bff7a', '#8effa9', '#b04dff', '#28d8ff', '#ff2ea6'];
+
+const $ = (id) => document.getElementById(id);
+const FMT = (n) => Math.round(+n).toLocaleString();
+const fmtTime = (t) => { t = t || 0; return Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'); };
+
+/* ================= 画布工具（沿用静态仪表盘同款写法） ================= */
+function setupCanvas(cv, h) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth || cv.parentElement.clientWidth || 700;
+  cv.width = w * dpr; cv.height = (h || 320) * dpr;
+  cv.style.height = (h || 320) + 'px';
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h: h || 320 };
+}
+
+function drawAxes(ctx, w, h, pad, yMin, yMax, xLabels, yFmt) {
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = '#1c2a4a'; ctx.fillStyle = '#6480a8';
+  ctx.font = '11px Rajdhani, Segoe UI, sans-serif'; ctx.lineWidth = 1;
+  const steps = 5;
+  for (let i = 0; i <= steps; i++) {
+    const y = pad + (h - 2 * pad) * (1 - i / steps);
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - 8, y); ctx.stroke();
+    const v = yMin + (yMax - yMin) * (i / steps);
+    ctx.fillText(yFmt ? yFmt(v) : (v >= 1000 ? (v / 1000).toFixed(1) + 'k' : Math.round(v)), 4, y + 4);
+  }
+  const nx = Math.min(12, xLabels.length);
+  for (let i = 0; i < nx; i++) {
+    const gi = Math.round((xLabels.length - 1) * i / Math.max(1, nx - 1));
+    const x = pad + (w - pad - 8) * (gi / Math.max(1, xLabels.length - 1));
+    ctx.fillText(xLabels[gi], x - 10, h - 4);
+  }
+}
+
+/* ================= SSE 连接 ================= */
+let evSource = null, snapSource = null, runPickerTimer = null;
+
+function connect(runId) {
+  if (evSource) evSource.close();
+  if (snapSource) snapSource.close();
+  S.curRun = runId || null;
+  S.gens = []; S.episodes = []; S.evals = []; S.restarts = [];
+  S.champPts = []; S.meta = null; S.snapCtx = null; S.snapFrames = []; S.snapNote = '';
+  S.seenIds = new Set();
+  setStatus('idle', '连接中…');
+  updateCards(); drawCurve(); drawScatter(); updateTable(); log('…', 'lg-dim');
+
+  evSource = new EventSource('/events' + (runId ? '?run=' + encodeURIComponent(runId) : ''));
+  evSource.onmessage = (e) => { S.lastEventTs = Date.now(); try { handle(JSON.parse(e.data), e.lastEventId); } catch (err) {} };
+  evSource.onerror = () => setStatus('bad', '● 事件流断开（自动重连）');
+  evSource.onopen = () => { if (S.meta) setStatus('ok', '● 实时'); };
+
+  snapSource = new EventSource('/snap' + (runId ? '?run=' + encodeURIComponent(runId) : ''));
+  snapSource.onmessage = (e) => { S.lastEventTs = Date.now(); try { handleSnap(JSON.parse(e.data)); } catch (err) {} };
+  snapSource.onerror = () => {};
+}
+
+function handle(obj, id) {
+  // 断线重放去重：事件带行号 id
+  if (id != null) {
+    if (S.seenIds.has(id)) return;
+    S.seenIds.add(id);
+  }
+  switch (obj.t) {
+    case 'meta':
+      S.meta = obj; S.algo = obj.algo === 'dqn' ? 'dqn' : 'ga';
+      $('meta-line').textContent = (S.algo === 'ga' ? '遗传算法' : 'DQN') +
+        ' · ' + (obj.args || []).join(' ') +
+        ' · 世界 ' + obj.world[0] + '×' + obj.world[1] +
+        (obj.snapshots ? ' · 快照录制中' : ' · 未录快照');
+      setStatus('ok', '● 实时'); updateCards(); drawCurve();
+      log('运行开始：' + (obj.args || []).join(' '), 'lg-dim');
+      break;
+    case 'episode':
+      S.episodes.push(obj);
+      if (S.episodes.length > 2000) S.episodes.shift();
+      updateTable(); updateCards(); drawCurve();
+      break;
+    case 'generation':
+      S.gens.push(obj); updateCards(); drawCurve(); drawScatter();
+      log('代 ' + obj.gen + '：best=' + FMT(obj.best) + ' mean=' + FMT(obj.mean) +
+        ' champ=' + FMT(obj.champVal), 'lg-gen');
+      break;
+    case 'champion':
+      S.champPts.push(obj);
+      log('★ 新冠军 第' + obj.gen + '代：' + FMT(obj.val) + ' 分 / ' + obj.time + 's', 'lg-champ');
+      break;
+    case 'restart':
+      S.restarts.push(obj); updateCards(); drawCurve();
+      $('restart-badge').hidden = false;
+      log('↻ 停滞重启 @ 第' + obj.gen + '代（冠军 ' + obj.gensSinceChamp + ' 代未提升，重随机化 ' + obj.reRandomized + ' 个个体）', 'lg-restart');
+      break;
+    case 'checkpoint':
+      log('✓ 检查点 @ 第' + obj.ep + '局：avgScore=' + FMT(obj.avgScore), 'lg-dim');
+      break;
+    case 'eval':
+      S.evals.push(obj); updateTable();
+      log('评估 [' + obj.mode + '] 第' + obj.game + '局：' + FMT(obj.score) + ' 分', 'lg-dim');
+      break;
+    case 'done':
+      log('✔ 训练完成：' + obj.trainSeconds + 's，冠军 第' + obj.champion.gen + '代 ' + FMT(obj.champion.val) + ' 分', 'lg-done');
+      setStatus('ok', '● 已完成');
+      refreshTrainStatus();
+      break;
+    case 'waiting':
+      $('meta-line').textContent = obj.msg;
+      setStatus('idle', '● 等待训练');
+      break;
+    case 'attached':
+      if (!S.meta) log('已挂到运行 ' + obj.run, 'lg-dim');
+      break;
+    case 'error':
+      log('⚠ ' + obj.msg, 'lg-restart'); setStatus('bad', '● 出错');
+      break;
+  }
+}
+
+function handleSnap(obj) {
+  if (obj.t === 'snap_ep') {
+    S.snapCtx = obj;
+    S.snapFrames = [];
+    S.snapNote = '';
+  } else if (obj.t === 'snap') {
+    S.snapFrames.push(obj);
+    if (S.snapFrames.length > 1000) S.snapFrames.shift();
+  } else if (obj.t === 'snap_reset') {
+    S.snapCtx = null; S.snapFrames = [];
+    if (obj.reason === 'nosnap') S.snapNote = '未开启快照录制（训练末位参数加 snapshots）';
+  } else if (obj.t === 'snap_note') {
+    S.snapNote = obj.msg;
+  }
+}
+
+/* ================= 统计卡片 ================= */
+function updateCards() {
+  const el = $('cards');
+  const g = S.gens;
+  const last = g.length ? g[g.length - 1] : null;
+  const champPt = S.champPts.length ? S.champPts[S.champPts.length - 1] : null;
+  const eps = S.episodes;
+  const cur = eps.length ? eps[eps.length - 1] : null;
+
+  if (S.algo === 'ga') {
+    const curGen = S.gens.length ? S.gens[S.gens.length - 1].gen : (cur ? cur.gen : 0);
+    el.innerHTML =
+      card('当前代', curGen, 'cyan', last ? 'sigma ' + last.sigma : '') +
+      card('末代 best', last ? FMT(last.best) : '—', 'gold', last ? '个体#' + last.bestId + ' · ' + last.bestTime + 's' : '') +
+      card('末代 mean', last ? FMT(last.mean) : '—', '', 'median ' + (last ? FMT(last.median) : '—')) +
+      card('冠军验证', champPt ? FMT(champPt.val) : (last ? FMT(last.champVal) : '—'), 'pink',
+        champPt ? '第' + champPt.gen + '代 · ' + champPt.time + 's' : (last ? '@gen' + last.champGen : '')) +
+      card('当前局', cur ? FMT(cur.score) : '—', 'green', cur ? '个体#' + cur.id + ' · ' + cur.time + 's' : '') +
+      card('训练时长', fmtTime(Math.round((Date.now() - (S.meta ? S.meta.startTs : Date.now())) / 1000)), '', '') +
+      card('对局/秒', epsPerSec(), '', '');
+  } else {
+    const scoreMA = ma(eps.map(e => e.score), 20);
+    el.innerHTML =
+      card('当前局', cur ? FMT(cur.score) : '—', 'cyan', cur ? 'eps ' + cur.eps + ' · ' + cur.time + 's' : '') +
+      card('近20局均分', scoreMA.length ? FMT(scoreMA[scoreMA.length - 1]) : '—', 'green', '') +
+      card('训练局数', eps.length ? eps.length : '—', '', '') +
+      card('训练时长', fmtTime(Math.round((Date.now() - (S.meta ? S.meta.startTs : Date.now())) / 1000)), '', '') +
+      card('对局/秒', epsPerSec(), '', '');
+  }
+}
+
+function card(k, v, cls, d) {
+  return '<div class="card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v +
+    '</div><div class="d">' + (d || '') + '</div></div>';
+}
+
+let _epRate = { n: 0, t0: 0 };
+function epsPerSec() {
+  const n = S.episodes.length;
+  if (n === 0) return '—';
+  if (_epRate.n === 0) { _epRate = { n, t0: Date.now() }; return '—'; }
+  const dt = (Date.now() - _epRate.t0) / 1000;
+  if (dt < 3) return (n / Math.max(1, dt)).toFixed(0);
+  _epRate = { n, t0: Date.now() };
+  return '—';
+}
+
+function ma(arr, w) {
+  const out = [];
+  for (let i = 0; i < arr.length; i++) {
+    const lo = Math.max(0, i - w + 1);
+    let s = 0;
+    for (let k = lo; k <= i; k++) s += arr[k];
+    out.push(s / (i - lo + 1));
+  }
+  return out;
+}
+
+/* ================= 进化曲线 ================= */
+function drawCurve() {
+  const cv = $('cv-curve');
+  if (!cv.clientWidth) return;
+  const { ctx, w, h } = setupCanvas(cv, 300);
+  const pad = 44;
+  const leg = $('curve-legend');
+
+  if (S.algo === 'ga') {
+    const g = S.gens;
+    if (!g.length) { ctx.fillStyle = '#6480a8'; ctx.font = '13px sans-serif'; ctx.fillText('等待训练数据…', w / 2 - 60, h / 2); return; }
+    const xs = g.map(x => x.gen);
+    const best = g.map(x => x.best), mean = g.map(x => x.mean), med = g.map(x => x.median);
+    const champ = g.map(x => x.champVal);
+    const yMax = Math.max(...best, ...champ) * 1.08;
+    const yMin = 0;
+    drawAxes(ctx, w, h, pad, yMin, yMax, xs, null);
+    leg.innerHTML =
+      '<span><i style="background:#ffd54d"></i>best</span>' +
+      '<span><i style="background:#3df2ff"></i>mean</span>' +
+      '<span><i style="background:#66ffa3"></i>median</span>' +
+      '<span><i style="background:#ff2ea6"></i>冠军验证</span>';
+    line(ctx, w, h, pad, yMin, yMax, xs, best, '#ffd54d', 0.25, 1.5);
+    line(ctx, w, h, pad, yMin, yMax, xs, mean, '#3df2ff', 0.25, 1.5);
+    line(ctx, w, h, pad, yMin, yMax, xs, med, '#66ffa3', 0.25, 1.5);
+    line(ctx, w, h, pad, yMin, yMax, xs, champ, '#ff2ea6', 0.35, 2);
+    // 停滞重启标记：金色虚线竖线
+    ctx.strokeStyle = '#ffd54d'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5;
+    for (const r of S.restarts) {
+      const x = pad + (w - pad - 8) * ((r.gen - xs[0]) / Math.max(1, xs[xs.length - 1] - xs[0]));
+      ctx.globalAlpha = 0.7;
+      ctx.beginPath(); ctx.moveTo(x, pad); ctx.lineTo(x, h - pad); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffd54d'; ctx.fillText('R', x + 3, pad + 12);
+    }
+    ctx.setLineDash([]);
+    tooltip(cv, xs, [['best', best, '#ffd54d'], ['mean', mean, '#3df2ff'], ['median', med, '#66ffa3'], ['冠军验证', champ, '#ff2ea6']], pad, w, h, yMin, yMax);
+  } else {
+    const eps = S.episodes;
+    if (!eps.length) { ctx.fillStyle = '#6480a8'; ctx.font = '13px sans-serif'; ctx.fillText('等待训练数据…', w / 2 - 60, h / 2); return; }
+    const xs = eps.map(e => e.ep);
+    const score = eps.map(e => e.score);
+    const smooth = ma(score, 20);
+    const yMax = Math.max(...score) * 1.1;
+    drawAxes(ctx, w, h, pad, 0, yMax, xs, null);
+    leg.innerHTML =
+      '<span><i style="background:#3df2ff"></i>得分</span>' +
+      '<span><i style="background:#66ffa3"></i>近20局滑动平均</span>';
+    line(ctx, w, h, pad, 0, yMax, xs, score, '#3df2ff', 0.2, 1);
+    line(ctx, w, h, pad, 0, yMax, xs, smooth, '#66ffa3', 0.8, 2);
+    tooltip(cv, xs, [['得分', score, '#3df2ff'], ['滑动平均', smooth, '#66ffa3']], pad, w, h, 0, yMax);
+  }
+}
+
+function line(ctx, w, h, pad, yMin, yMax, xs, s, color, alpha, lw) {
+  const X = (i) => pad + (w - pad - 8) * (i / Math.max(1, xs.length - 1));
+  const Y = (v) => pad + (h - 2 * pad) * (1 - (v - yMin) / Math.max(1e-9, yMax - yMin));
+  ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = lw;
+  ctx.beginPath();
+  s.forEach((v, i) => i === 0 ? ctx.moveTo(X(i), Y(v)) : ctx.lineTo(X(i), Y(v)));
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+function tooltip(cv, xs, series, pad, w, h, yMin, yMax) {
+  const tt = $('tt');
+  cv.onmousemove = (e) => {
+    const r = cv.getBoundingClientRect();
+    const mx = e.clientX - r.left;
+    const i = Math.round((mx - pad) / Math.max(1, (w - pad - 8) / Math.max(1, xs.length - 1)));
+    if (i < 0 || i >= xs.length) { tt.style.display = 'none'; return; }
+    tt.style.display = 'block';
+    tt.style.left = Math.min(mx + 14, w - 180) + 'px';
+    tt.style.top = (e.clientY - r.top) + 'px';
+    tt.innerHTML = '<b>' + (S.algo === 'ga' ? '第 ' + xs[i] + ' 代' : '第 ' + xs[i] + ' 局') + '</b><br>' +
+      series.map(([n, s, c]) => '<span style="color:' + c + '">' + n + '：' + FMT(s[i]) + '</span>').join('<br>');
+  };
+  cv.onmouseleave = () => { tt.style.display = 'none'; };
+}
+
+/* ================= 种群散点 ================= */
+function drawScatter() {
+  const cv = $('cv-scatter');
+  if (!cv.clientWidth) return;
+  const { ctx, w, h } = setupCanvas(cv, 220);
+  const pad = 40;
+  let rows;
+  if (S.algo === 'ga') {
+    const lastGen = S.gens.length ? S.gens[S.gens.length - 1].gen : 0;
+    rows = S.episodes.filter(e => e.gen === lastGen && e.phase !== 'champ');
+    if (!rows.length) rows = S.episodes.slice(-50);
+    if (!rows.length) { ctx.fillStyle = '#6480a8'; ctx.font = '13px sans-serif'; ctx.fillText('等待训练数据…', w / 2 - 60, h / 2); return; }
+    const yMax = Math.max(...rows.map(r => r.score)) * 1.15;
+    drawAxes(ctx, w, h, pad, 0, yMax, ['个体 0', '个体 ' + Math.max(...rows.map(r => r.id))], null);
+    const X = (id) => pad + (w - pad - 8) * (id / Math.max(1, Math.max(...rows.map(r => r.id))));
+    const Y = (v) => pad + (h - 2 * pad) * (1 - v / Math.max(1e-9, yMax));
+    ctx.fillStyle = 'rgba(61,242,255,0.55)';
+    for (const r of rows) { ctx.beginPath(); ctx.arc(X(r.id), Y(r.score), 3.5, 0, 6.2832); ctx.fill(); }
+    ctx.fillStyle = '#ffd54d';
+    const bx = rows.reduce((a, b) => b.score > a.score ? b : a);
+    ctx.beginPath(); ctx.arc(X(bx.id), Y(bx.score), 5, 0, 6.2832); ctx.strokeStyle = '#ffd54d'; ctx.stroke();
+  } else {
+    rows = S.episodes.slice(-100);
+    if (!rows.length) { ctx.fillStyle = '#6480a8'; ctx.font = '13px sans-serif'; ctx.fillText('等待训练数据…', w / 2 - 60, h / 2); return; }
+    const yMax = Math.max(...rows.map(r => r.score)) * 1.15;
+    drawAxes(ctx, w, h, pad, 0, yMax, ['最近 ' + rows.length + ' 局'], null);
+    const X = (i) => pad + (w - pad - 8) * (i / Math.max(1, rows.length - 1));
+    const Y = (v) => pad + (h - 2 * pad) * (1 - v / Math.max(1e-9, yMax));
+    ctx.fillStyle = 'rgba(61,242,255,0.55)';
+    rows.forEach((r, i) => { ctx.beginPath(); ctx.arc(X(i), Y(r.score), 3, 0, 6.2832); ctx.fill(); });
+  }
+}
+
+/* ================= 迷你游戏视窗 ================= */
+let _playIdx = 0, _playT = 0;
+function drawGame(now) {
+  const cv = $('cv-game');
+  if (!cv.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = 360;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#05070f'; ctx.fillRect(0, 0, w, h);
+
+  const hud = $('game-hud');
+  if (!S.snapFrames.length) {
+    ctx.fillStyle = '#1c2a4a'; ctx.font = '14px sans-serif';
+    ctx.fillText(S.snapNote || (S.snapCtx ? '等待画面…' : '等待训练…'), w / 2 - 60, h / 2);
+    hud.textContent = S.snapCtx ? ctxLine(S.snapCtx) : '';
+    return;
+  }
+
+  // 播放节奏：约 120ms/帧，超长帧序列加速到 ~40ms/帧
+  const speed = S.snapFrames.length > 120 ? 40 : 120;
+  if (now - _playT > speed) { _playT = now; _playIdx = (_playIdx + 1) % S.snapFrames.length; }
+  const fr = S.snapFrames[_playIdx % S.snapFrames.length];
+  const cam = fr.p || [0, 0, 0, 0, 0];
+  const cx = cam[0], cy = cam[1];
+  const VW = S.meta && S.meta.world ? S.meta.world[0] : 1280;
+  const VH = S.meta && S.meta.world[1] ? S.meta.world[1] : 720;
+  const scale = Math.min(w / VW, h / VH);
+  const ox = (w - VW * scale) / 2, oy = (h - VH * scale) / 2;
+  const SX = (x) => ox + (x - cx + VW / 2) * scale;
+  const SY = (y) => oy + (y - cy + VH / 2) * scale;
+
+  // 世界边界
+  ctx.strokeStyle = 'rgba(100,128,168,0.5)';
+  ctx.strokeRect(SX(0), SY(0), 3200 * scale, 3200 * scale);
+  // 敌人
+  for (const en of (fr.e || [])) {
+    ctx.fillStyle = ENEMY_COLORS[en[3]] || '#888';
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.arc(SX(en[0]), SY(en[1]), Math.max(2, (en[2] || 8) * scale * 0.7), 0, 6.2832);
+    ctx.fill();
+    if (en[5]) { ctx.strokeStyle = '#ff2ea6'; ctx.lineWidth = 1.5; ctx.stroke(); }   // boss
+  }
+  ctx.globalAlpha = 1;
+  // 敌方子弹
+  ctx.fillStyle = 'rgba(255,94,207,0.8)';
+  for (const eb of (fr.eb || [])) {
+    ctx.beginPath();
+    ctx.arc(SX(eb[0]), SY(eb[1]), Math.max(1.5, (eb[4] || 5) * scale * 0.6), 0, 6.2832);
+    ctx.fill();
+  }
+  // 玩家子弹
+  ctx.fillStyle = 'rgba(61,242,255,0.7)';
+  for (const b of (fr.b || [])) { ctx.fillRect(SX(b[0]) - 1, SY(b[1]) - 1, 2, 2); }
+  // 玩家（三角，青色）
+  if (fr.p && fr.p[4]) {
+    const px = SX(cx), py = SY(cy);
+    ctx.fillStyle = '#3df2ff';
+    ctx.beginPath();
+    ctx.moveTo(px + 14 * scale, py);
+    ctx.lineTo(px - 10 * scale, py - 9 * scale);
+    ctx.lineTo(px - 6 * scale, py);
+    ctx.lineTo(px - 10 * scale, py + 9 * scale);
+    ctx.closePath(); ctx.fill();
+    // 血条
+    const bw = 44, bh = 5;
+    ctx.fillStyle = 'rgba(7,11,22,0.8)';
+    ctx.fillRect(px - bw / 2, py + 16 * scale, bw, bh);
+    const hpRatio = Math.max(0, Math.min(1, cam[2] / Math.max(1, cam[3])));
+    ctx.fillStyle = hpRatio > 0.5 ? '#66ffa3' : hpRatio > 0.25 ? '#ffd54d' : '#ff2ea6';
+    ctx.fillRect(px - bw / 2, py + 16 * scale, bw * hpRatio, bh);
+  }
+  // HUD
+  ctx.fillStyle = '#cfe4ff'; ctx.font = '12px Consolas, monospace';
+  ctx.fillText('波次 ' + fr.w + '  分数 ' + FMT(fr.s) + '  击杀 ' + (fr.k || 0) + '  等级 ' + (fr.l || 1) +
+    '  t=' + (fr.gt || 0) + 's', 8, 16);
+  hud.textContent = ctxLine(S.snapCtx) + ' · 画面 ' + (fr.gt || 0) + 's / ' + (_playIdx + 1) + '帧';
+}
+
+function ctxLine(c) {
+  if (!c) return '等待训练…';
+  const p = { train: '训练', champ: '冠军验证', eval: '评估', random: '随机基线' };
+  const phase = p[c.phase] || c.phase;
+  if (c.mode === 'random') return '<b>随机基线</b> 评估中';
+  if (c.mode === 'dqn') return '<b>DQN</b> · 第' + c.ep + '局（' + phase + '）';
+  if (c.phase === 'eval') return '<b>GA</b> · 最终评估（第' + c.gen + '代冠军）';
+  return '<b>GA</b> · 第' + c.gen + '代 · 个体#' + c.id + '（' + phase + '）';
+}
+
+/* ================= 最近对局表 ================= */
+function updateTable() {
+  const body = $('ep-body');
+  const rows = S.episodes.slice(-40).reverse();
+  body.innerHTML = rows.map(e => {
+    const type = S.algo === 'ga' ? (e.phase === 'champ' ? '验证' : '训练') : '训练';
+    return '<tr><td>' + type + '</td><td>' + (S.algo === 'ga' ? e.gen : e.ep) + '</td>' +
+      '<td>' + (S.algo === 'ga' ? '#' + e.id : '—') + '</td>' +
+      '<td>' + FMT(e.score) + '</td><td>' + e.time + '</td>' +
+      '<td>' + e.wave + '</td><td>' + e.kills + '</td><td>' + e.level + '</td></tr>';
+  }).join('');
+}
+
+/* ================= 事件日志 ================= */
+function log(msg, cls) {
+  const el = $('log');
+  const d = new Date();
+  const t = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+  el.insertAdjacentHTML('afterbegin', '<div class="' + (cls || '') + '">[' + t + '] ' + msg + '</div>');
+  while (el.children.length > 200) el.removeChild(el.lastChild);
+}
+
+/* ================= 状态/运行选择 ================= */
+function setStatus(cls, txt) {
+  const el = $('status');
+  el.className = 'dot ' + cls;
+  el.textContent = txt;
+}
+
+async function refreshRuns() {
+  try {
+    const r = await fetch('/runs');
+    const list = await r.json();
+    const sel = $('run-select');
+    const cur = sel.value || S.curRun || '';
+    sel.innerHTML = '<option value="">跟随最新运行…</option>' +
+      list.map(x => '<option value="' + x.id + '">' + x.id + (x.meta ? ' · ' + (x.meta.args || []).join(' ') : '') + '</option>').join('');
+    if (cur && list.some(x => x.id === cur)) sel.value = cur;
+    else if (list.length) sel.selectedIndex = 0;
+    // 自动跟随：训练结束时切回"跟随最新"入口，新运行出现时自动重连
+    const newest = list.length ? list[0].id : null;
+    if (S.autoFollow && newest && newest !== S.curRun) connect(newest);
+    if (S.autoFollow && !list.length && S.curRun) connect(null);
+  } catch (e) { /* 服务器暂不可用 */ }
+}
+
+/* ================= 训练控制 ================= */
+async function api(path, opts) {
+  try {
+    const r = await fetch(path, opts);
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  } catch (e) { return { status: 0, data: {} }; }
+}
+
+function showTrainErr(msg) { $('train-err').textContent = msg || ''; }
+
+function setTrainUI(running) {
+  $('btn-train').disabled = running;
+  $('btn-stop').disabled = !running;
+  $('btn-save-champ').disabled = !(running || S.meta);
+}
+
+async function startTraining() {
+  const body = {
+    generations: +$('p-gen').value || 30,
+    popSize: +$('p-pop').value || 16,
+    gamesPer: +$('p-games').value || 3,
+    seed: +$('p-seed').value || 20260731,
+    snapshots: $('p-snap').checked,
+    sigma0: +$('p-sigma').value,
+    cross: +$('p-cross').value,
+    stagnation: +$('p-stag').value,
+  };
+  showTrainErr('');
+  const { status, data } = await api('/train', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (status !== 200) { showTrainErr('⚠ ' + (data.error || '启动失败')); return; }
+  log('▶ 训练已启动：' + data.stem, 'lg-gen');
+  // 切到"跟随最新"：训练进程的文件一出现（约 1 秒内），SSE 自动挂上
+  S.autoFollow = true; $('auto-follow').checked = true;
+  connect(null);
+  refreshTrainStatus();
+}
+
+async function stopTraining() {
+  const { status, data } = await api('/stop', { method: 'POST' });
+  if (status !== 200) { showTrainErr('⚠ ' + (data.error || '停止失败')); return; }
+  log('■ 已请求停止训练', 'lg-restart');
+  refreshTrainStatus();
+}
+
+async function refreshTrainStatus() {
+  const { data } = await api('/train-status');
+  const dot = $('train-dot'), info = $('train-info');
+  const cmd = data.running || data.exitCode != null ? 'node train_ga.js ' + (data.args || []).join(' ') : '';
+  if (data.running) {
+    dot.className = 'dot ok'; dot.textContent = '● 训练中 ' + fmtTime(data.elapsedSec);
+    info.textContent = cmd + (data.stem ? '  ·  ' + data.stem : '');
+  } else if (data.exitCode != null) {
+    dot.className = data.exitCode === 0 ? 'dot ok' : 'dot bad';
+    dot.textContent = data.exitCode === 0 ? '● 已完成' : '● 失败 (exit ' + data.exitCode + ')';
+    info.textContent = cmd;
+    if (data.exitCode !== 0) {
+      showTrainErr((data.stderr || []).join('\n') || '训练进程异常退出');
+    }
+  } else {
+    dot.className = 'dot idle'; dot.textContent = '● 空闲';
+    info.textContent = '';
+  }
+  setTrainUI(data.running);
+}
+
+async function saveChampion() {
+  const stem = S.curRun;
+  if (!stem) { showTrainErr('⚠ 请先运行训练（或选择已有运行）再保存'); return; }
+  const lastGen = S.gens.length ? S.gens[S.gens.length - 1].gen : 0;
+  const dflt = stem + '-gen' + lastGen;
+  const name = prompt('模型名称（保存到 models/ 目录）：', dflt);
+  if (!name) return;
+  const { status, data } = await api('/models/save', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ runId: stem, name }),
+  });
+  if (status !== 200) { showTrainErr('⚠ ' + (data.error || '保存失败')); return; }
+  log('💾 已保存模型 ' + name + ' → models/' + name + '.json', 'lg-done');
+  refreshModels();
+}
+
+/* ================= 模型库 ================= */
+async function refreshModels() {
+  const { data } = await api('/models');
+  if (!Array.isArray(data)) return;
+  const body = $('model-body');
+  body.innerHTML = data.map(x => {
+    const algo = ['ga', 'rl', 'dqn'].includes(x.algorithm) ? x.algorithm : 'ga';
+    const fmtScore = x.bestScore != null ? FMT(x.bestScore) : '—';
+    const fmtTime = x.bestTime != null ? x.bestTime + 's' : '—';
+    const fmtGen = x.championGen != null ? 'gen' + x.championGen :
+      (x.generations != null ? x.generations + '局' : '—');
+    const d = new Date(x.savedAt || 0);
+    const ts = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    return '<tr><td>' + x.name + (x.source === 'builtin' ? ' <span class="tag-builtin">(内置)</span>' : '') + '</td>' +
+      '<td>' + (x.algorithm || '?') + '</td><td>' + fmtScore + '</td><td>' + fmtTime + '</td>' +
+      '<td>' + fmtGen + '</td><td>' + ts + '</td>' +
+      '<td><div class="model-actions">' +
+      '<button class="btn small" onclick="playModel(\'' + x.name + '\')">▶ 实战</button>' +
+      '<button class="btn small" onclick="activateModel(\'' + x.name + '\')">设为默认</button>' +
+      '</div></td></tr>';
+  }).join('') ||
+    '<tr><td colspan="7" style="color:var(--dim);text-align:center">暂无模型。训练后点「保存当前冠军」，或直接实战内置模型（ga_best / rl_qtable / dqn_weights）。</td></tr>';
+}
+
+function playModel(name) {
+  window.open(location.origin + '/game/?model=' + encodeURIComponent(name) + '&algo=auto', '_blank');
+}
+
+async function activateModel(name) {
+  const { status, data } = await api('/models/activate', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  if (status !== 200) { showTrainErr('⚠ ' + (data.error || '设置失败')); return; }
+  log('★ 默认实战模型 = ' + name + '（' + data.algorithm + '）', 'lg-champ');
+  refreshModels();
+}
+
+/* ================= 主循环 ================= */
+$('btn-train').onclick = startTraining;
+$('btn-stop').onclick = stopTraining;
+$('btn-save-champ').onclick = saveChampion;
+$('auto-follow').onchange = (e) => { S.autoFollow = e.target.checked; if (S.autoFollow) refreshRuns(); };
+$('run-select').onchange = (e) => {
+  S.autoFollow = false; $('auto-follow').checked = false;
+  connect(e.target.value || null);
+};
+$('restart-badge').onclick = () => { $('restart-badge').hidden = true; };
+
+// 看门狗：45s 无事件 → 提示训练可能空闲
+setInterval(() => {
+  if (Date.now() - S.lastEventTs > 45000 && S.meta) setStatus('idle', '● 训练空闲？');
+}, 5000);
+setInterval(refreshRuns, 5000);
+setInterval(() => { refreshTrainStatus(); refreshModels(); }, 5000);
+refreshTrainStatus(); refreshModels();
+// 动画循环：迷你视窗 + 曲线重绘（数据小时全量重绘无压力）
+let _dirty = true;
+setInterval(() => { _dirty = true; }, 500);
+function frame(now) {
+  drawGame(now);
+  if (_dirty && S.gens.length) { drawCurve(); drawScatter(); _dirty = false; }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// 初始：优先连接最新运行；没有则跟随最新（服务器侧挂起等待）
+refreshRuns().then(() => {
+  const p = new URLSearchParams(location.search);
+  const run = p.get('run');
+  if (run) { S.autoFollow = false; $('auto-follow').checked = false; connect(run); }
+  else if (!S.curRun) { connect(null); }
+});
+</script>
+</body>
+</html>
